@@ -132,7 +132,7 @@ describe("extra request headers", () => {
       seen.push({ host: url.hostname, manager: new Headers(init.headers).get("login-customer-id") });
       return new Response("{}");
     });
-    const config = testConfig({ downloadDir: `/tmp/gmp-mcp-client-test-downloads-${process.pid}` });
+    const config = testConfig();
     const token = { getAccessToken: async () => "token" };
     const manager = new GoogleApiClient("SA360", config.sa360ApiBaseUrl, config, token, {
       "login-customer-id": "1234567890"
