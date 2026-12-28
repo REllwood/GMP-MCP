@@ -3,7 +3,7 @@ import path from "node:path";
 
 import { getAccessToken, type AccessTokenProvider } from "./auth.js";
 import type { ServerConfig } from "./config.js";
-import { assertPathHasNoQuery, readResponseBytes, retryDelayMs } from "./http.js";
+import { apiErrorMessage, assertPathHasNoQuery, readResponseBytes, retryDelayMs } from "./http.js";
 
 export type HttpMethod = "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
 
@@ -28,8 +28,8 @@ export interface Cm360ErrorDetails {
 export class Cm360ApiError extends Error {
   public readonly details: Cm360ErrorDetails;
 
-  public constructor(message: string, details: Cm360ErrorDetails) {
-    super(message);
+  public constructor(details: Cm360ErrorDetails) {
+    super(apiErrorMessage("CM360", details.status, details.responseBody));
     this.name = "Cm360ApiError";
     this.details = details;
   }
@@ -87,15 +87,12 @@ export class Cm360Client {
         attempt === this.config.maxRetries
       ) {
         const responseBody = await safeReadResponseText(response);
-        throw new Cm360ApiError(
-          `CM360 API request failed with HTTP ${response.status}.`,
-          {
-            method: options.method,
-            url: url.toString(),
-            status: response.status,
-            responseBody
-          }
-        );
+        throw new Cm360ApiError({
+          method: options.method,
+          url: url.toString(),
+          status: response.status,
+          responseBody
+        });
       }
 
       await sleep(retryDelayMs(attempt, response.headers.get("retry-after")));

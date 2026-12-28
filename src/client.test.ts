@@ -3,7 +3,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { Cm360Client } from "./cm360Client.js";
 import { ALL_GMP_PRODUCTS, type ServerConfig } from "./config.js";
 import { GoogleApiClient } from "./googleApiClient.js";
-import { runGuardedGoogleRequest } from "./toolHelpers.js";
+import { jsonResult } from "./response.js";
+import { runGuardedGoogleRequest, safeRun } from "./toolHelpers.js";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -63,6 +64,90 @@ describe("API retry safety", () => {
       ok: true
     });
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("Google error explanations", () => {
+  const clients = {
+    google: (config: ServerConfig) =>
+      new GoogleApiClient("Test API", "https://displayvideo.googleapis.com/v4", config, {
+        getAccessToken: async () => "token"
+      }),
+    cm360: (config: ServerConfig) => new Cm360Client(config, { getAccessToken: async () => "token" })
+  };
+
+  async function toolErrorText(kind: keyof typeof clients, body: string, status = 400): Promise<string> {
+    vi.stubGlobal("fetch", async () => new Response(body, { status }));
+    const client = clients[kind](testConfig());
+    const result = await safeRun(async () => jsonResult(await client.request({ method: "GET", path: "/things/1" })));
+    expect(result.isError).toBe(true);
+    return result.content[0]?.type === "text" ? result.content[0].text : "";
+  }
+
+  it.each(["google", "cm360"] as const)("reaches the caller of a %s tool", async (kind) => {
+    const text = await toolErrorText(
+      kind,
+      JSON.stringify(
+        {
+          error: {
+            code: 400,
+            status: "INVALID_ARGUMENT",
+            message: "Request contains an invalid argument.",
+            details: [{ errors: [{ message: "Unrecognized field in the query: 'campaign.nme'." }] }]
+          }
+        },
+        null,
+        2
+      )
+    );
+
+    expect(text).toMatch(/HTTP 400/);
+    expect(text).toContain("Request contains an invalid argument.");
+    expect(text).toContain("Unrecognized field in the query: 'campaign.nme'.");
+  });
+
+  it("keeps the readable part of an HTML error page and caps very long bodies", async () => {
+    const page = await toolErrorText(
+      "google",
+      "<!DOCTYPE html><html><style>p{color:red}</style><p>The requested URL <code>/v4/nope</code> was not found.</p></html>",
+      404
+    );
+    expect(page).toMatch(/HTTP 404/);
+    expect(page).toContain("The requested URL /v4/nope was not found.");
+    expect(page).not.toMatch(/[<>]|color/);
+
+    const long = await toolErrorText("google", JSON.stringify({ error: { message: "x".repeat(100_000) } }));
+    expect(long.length).toBeLessThan(5_000);
+  });
+
+  it("adds nothing when Google sends no body", async () => {
+    expect(await toolErrorText("cm360", "", 403)).toBe("CM360 API request failed with HTTP 403.");
+  });
+});
+
+describe("extra request headers", () => {
+  it("go to the API but never to a signed download URL", async () => {
+    const seen: Array<{ host: string; manager: string | null }> = [];
+    vi.stubGlobal("fetch", async (url: URL, init: RequestInit) => {
+      seen.push({ host: url.hostname, manager: new Headers(init.headers).get("login-customer-id") });
+      return new Response("{}");
+    });
+    const config = testConfig();
+    const token = { getAccessToken: async () => "token" };
+    const manager = new GoogleApiClient("SA360", config.sa360ApiBaseUrl, config, token, {
+      "login-customer-id": "1234567890"
+    });
+    const plain = new GoogleApiClient("SA360 Legacy", config.sa360LegacyApiBaseUrl, config, token);
+
+    await manager.request({ method: "POST", path: "/customers/1/searchAds360:search", body: {} });
+    await manager.downloadSignedFile({ url: "https://storage.googleapis.com/b/o.csv", fileName: "o.csv" });
+    await plain.request({ method: "GET", path: "/customer/1/conversion" });
+
+    expect(seen).toEqual([
+      { host: "searchads360.googleapis.com", manager: "1234567890" },
+      { host: "storage.googleapis.com", manager: null },
+      { host: "www.googleapis.com", manager: null }
+    ]);
   });
 });
 

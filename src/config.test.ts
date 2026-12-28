@@ -4,7 +4,14 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { Cm360Client, normaliseApiPath } from "./cm360Client.js";
-import { ALL_GMP_PRODUCTS, loadConfig, parseEnabledProducts, validateApiBaseUrl, type ServerConfig } from "./config.js";
+import {
+  ALL_GMP_PRODUCTS,
+  loadConfig,
+  parseCustomerId,
+  parseEnabledProducts,
+  validateApiBaseUrl,
+  type ServerConfig
+} from "./config.js";
 import {
   assertTrustedDownloadUrl,
   GoogleApiClient,
@@ -118,6 +125,22 @@ describe("GMP_PRODUCTS", () => {
 
   it("rejects unknown product names instead of silently dropping them", () => {
     expect(() => parseEnabledProducts("ga4,dv3600")).toThrow(/unknown product "dv3600"/);
+  });
+});
+
+describe("SA360_LOGIN_CUSTOMER_ID", () => {
+  it("accepts the ID with or without the hyphens the SA360 interface shows", () => {
+    expect(parseCustomerId("SA360_LOGIN_CUSTOMER_ID", "123-456-7890")).toBe("1234567890");
+    expect(parseCustomerId("SA360_LOGIN_CUSTOMER_ID", "1234567890")).toBe("1234567890");
+    expect(parseCustomerId("SA360_LOGIN_CUSTOMER_ID", undefined)).toBeUndefined();
+  });
+
+  it("stops startup on anything else", () => {
+    for (const value of ["12345", "12345678901", "customers/1234567890"]) {
+      expect(() => parseCustomerId("SA360_LOGIN_CUSTOMER_ID", value), value).toThrow(
+        /SA360_LOGIN_CUSTOMER_ID must be a 10-digit/
+      );
+    }
   });
 });
 

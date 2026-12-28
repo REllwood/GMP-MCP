@@ -176,6 +176,73 @@ describe("CM360 allowlist ownership", () => {
   });
 });
 
+describe("CM360 campaign allowlist on placement and ad reads", () => {
+  async function connectWithCampaignAllowlist() {
+    const config = testConfig();
+    config.allowedCampaignIds = new Set(["10"]);
+    const { client: google, requests } = routedClient({
+      "/userprofiles/1/placements/5": { id: "5", campaignId: "99" },
+      "/userprofiles/1/placements/6": { id: "6", campaignId: "10" },
+      "/userprofiles/1/placements/7": { id: "7" },
+      "/userprofiles/1/ads/5": { id: "5", campaignId: "99" },
+      "/userprofiles/1/ads/6": { id: "6", campaignId: "10" }
+    });
+    const client = await connectServer((server) => {
+      registerCm360Tools(server, { client: google as unknown as Cm360Client, config });
+    });
+    return { client, requests };
+  }
+
+  it("returns a placement or ad only when Google reports an allowed campaign", async () => {
+    const { client } = await connectWithCampaignAllowlist();
+    const get = (name: string, id: string) => client.callTool({ name, arguments: { profileId: "1", id } });
+
+    for (const name of ["cm360_get_placement", "cm360_get_ad"]) {
+      const other = await get(name, "5");
+      expect(other.isError, name).toBe(true);
+      expect(firstText(other), name).toMatch(/campaign 99 is not in the configured allowlist/);
+      expect(JSON.parse(firstText(await get(name, "6"))), name).toEqual({ id: "6", campaignId: "10" });
+    }
+
+    const unknownOwner = await get("cm360_get_placement", "7");
+    expect(unknownOwner.isError).toBe(true);
+    expect(firstText(unknownOwner)).toMatch(/did not return campaignId/);
+  });
+
+  it("lists placements and ads only for allowed campaigns", async () => {
+    const { client, requests } = await connectWithCampaignAllowlist();
+
+    for (const name of ["cm360_list_placements", "cm360_list_ads"]) {
+      const list = (query?: Record<string, unknown>) =>
+        client.callTool({ name, arguments: { profileId: "1", ...(query ? { query } : {}) } });
+
+      expect((await list()).isError, name).toBe(true);
+      expect((await list({ campaignIds: [""] })).isError, name).toBe(true);
+      expect((await list({ campaignIds: ["10", ""] })).isError, name).toBe(true);
+      expect(firstText(await list({ campaignIds: ["10", "99"] })), name).toMatch(/campaign 99 is not in/);
+      expect(firstText(await list({ campaignIds: ["10"], campaign_ids: ["99"] })), name).toMatch(
+        /Pass campaignIds under its exact name/
+      );
+      expect(requests, name).toHaveLength(0);
+
+      expect((await list({ campaignIds: ["10"] })).isError, name).not.toBe(true);
+      expect(requests.splice(0), name).toMatchObject([{ method: "GET", query: { campaignIds: ["10"] } }]);
+    }
+  });
+
+  it("leaves reads alone when no campaign allowlist is set", async () => {
+    const { client: google, requests } = routedClient({});
+    const client = await connectServer((server) => {
+      registerCm360Tools(server, { client: google as unknown as Cm360Client, config: testConfig() });
+    });
+
+    for (const name of ["cm360_list_placements", "cm360_list_ads"]) {
+      expect((await client.callTool({ name, arguments: { profileId: "1" } })).isError, name).not.toBe(true);
+    }
+    expect(requests).toHaveLength(2);
+  });
+});
+
 describe("CM360 placement tag request shape", () => {
   it("uses discovery parameter names and flattened tag properties", async () => {
     const config = testConfig();
@@ -458,6 +525,36 @@ describe("SA360 conversion targets", () => {
   });
 });
 
+describe("SA360 conversion reads", () => {
+  it("asks for the four parameters Google requires and sends them", async () => {
+    const { client: google, requests } = routedClient({});
+    const client = await connectServer((server) => {
+      registerSa360Tools(server, { reportingClient: google, legacyClient: google, config: testConfig() });
+    });
+    const read = (args: Record<string, unknown>) =>
+      client.callTool({ name: "sa360_get_conversions_by_customer", arguments: { customerId: "111", ...args } });
+
+    const { tools } = await client.listTools();
+    const tool = tools.find((candidate) => candidate.name === "sa360_get_conversions_by_customer");
+    expect(tool?.inputSchema.required).toEqual(
+      expect.arrayContaining(["customerId", "startDate", "endDate", "rowCount", "startRow"])
+    );
+
+    expect((await read({})).isError).toBe(true);
+    expect((await read({ startDate: 20261201, endDate: 20261231, rowCount: 1001, startRow: 0 })).isError).toBe(true);
+    expect(requests).toHaveLength(0);
+
+    await read({ startDate: 20261201, endDate: 20261231, rowCount: 100, startRow: 0, query: { campaignId: "7" } });
+    expect(requests).toEqual([
+      {
+        method: "GET",
+        path: "/customer/111/conversion",
+        query: { campaignId: "7", startDate: 20261201, endDate: 20261231, rowCount: 100, startRow: 0 }
+      }
+    ]);
+  });
+});
+
 describe("GA4 account allowlist", () => {
   it("checks the account Google reports for each property", async () => {
     const config = testConfig();
@@ -507,6 +604,7 @@ describe("DV360 partner allowlist", () => {
 
     expect((await listAdvertisers()).isError).toBe(true);
     expect((await listAdvertisers({ partnerId: "2" })).isError).toBe(true);
+    expect((await listAdvertisers({ partnerId: "" })).isError).toBe(true);
     expect((await listAdvertisers({ partnerId: "1" })).isError).not.toBe(true);
     expect(firstText(await listAdvertisers({ partnerId: "1", partner_id: "2" }))).toMatch(
       /Pass partnerId under its exact name, not as query.partner_id/
@@ -523,6 +621,75 @@ describe("DV360 partner allowlist", () => {
       arguments: { advertiserId: "10", resource: {}, dryRun: true }
     });
     expect(JSON.parse(firstText(ownPartner)).status).toBe("dry_run");
+  });
+});
+
+describe("DV360 targeting option lookup", () => {
+  it("requires an advertiser and checks it against the advertiser and partner allowlists", async () => {
+    const config = testConfig();
+    config.allowedDv360AdvertiserIds = new Set(["10", "20"]);
+    config.allowedDv360PartnerIds = new Set(["1"]);
+    const { client: google, requests } = routedClient({
+      "/advertisers/10": { advertiserId: "10", partnerId: "1" },
+      "/advertisers/20": { advertiserId: "20", partnerId: "2" }
+    });
+    const client = await connectServer((server) => {
+      registerDv360Tools(server, { dv360Client: google, config });
+    });
+    const list = (args: Record<string, unknown>) =>
+      client.callTool({
+        name: "dv360_list_targeting_options",
+        arguments: { targetingType: "TARGETING_TYPE_GEO_REGION", ...args }
+      });
+
+    expect((await list({})).isError).toBe(true);
+    expect(firstText(await list({ advertiserId: "999" }))).toMatch(/advertiser 999 is not in the configured allowlist/);
+    expect(firstText(await list({ advertiserId: "20" }))).toMatch(/partner 2 is not in the configured allowlist/);
+    expect(firstText(await list({ advertiserId: "10", query: { advertiser_id: "999" } }))).toMatch(
+      /Pass advertiserId under its exact name/
+    );
+    const lookups = (path: string) => requests.filter((request) => request.path.startsWith(path));
+    expect(lookups("/targetingTypes/")).toHaveLength(0);
+
+    const allowed = await list({ advertiserId: "10", query: { advertiserId: "999", pageSize: 50 } });
+    expect(allowed.isError).not.toBe(true);
+    expect(lookups("/targetingTypes/")).toEqual([
+      {
+        method: "GET",
+        path: "/targetingTypes/TARGETING_TYPE_GEO_REGION/targetingOptions",
+        query: { advertiserId: "10", pageSize: 50 }
+      }
+    ]);
+  });
+});
+
+describe("DV360 patches", () => {
+  it("require the update mask Google requires", async () => {
+    const config = testConfig();
+    const { client: google } = routedClient({});
+    const client = await connectServer((server) => {
+      registerDv360Tools(server, { dv360Client: google, config });
+    });
+
+    for (const [name, idName] of [
+      ["dv360_patch_campaign", "campaignId"],
+      ["dv360_patch_insertion_order", "insertionOrderId"],
+      ["dv360_patch_line_item", "lineItemId"],
+      ["dv360_patch_creative", "creativeId"]
+    ] as const) {
+      const patch = (extra: Record<string, unknown>) =>
+        client.callTool({
+          name,
+          arguments: { advertiserId: "1", [idName]: "2", patch: { displayName: "x" }, dryRun: true, ...extra }
+        });
+
+      const missing = await patch({});
+      expect(missing.isError, name).toBe(true);
+      expect(firstText(missing), name).toMatch(/updateMask/);
+
+      const preview = JSON.parse(firstText(await patch({ updateMask: "displayName" })));
+      expect(preview.request.query, name).toEqual({ updateMask: "displayName" });
+    }
   });
 });
 

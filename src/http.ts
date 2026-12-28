@@ -1,4 +1,5 @@
 const maxRetryDelayMs = 30_000;
+const maxErrorExplanationLength = 4_000;
 
 export function retryDelayMs(attempt: number, retryAfter: string | null, now = Date.now()): number {
   const value = retryAfter?.trim();
@@ -13,6 +14,32 @@ export function retryDelayMs(attempt: number, retryAfter: string | null, now = D
   }
 
   return Math.min(maxRetryDelayMs, 1000 * 2 ** attempt);
+}
+
+// Google puts the useful part of a failure (which field, which query term, which conversion) in the
+// response body, at different depths per product, so the whole body is passed on in compact form.
+export function apiErrorMessage(serviceName: string, status: number, responseBody: string): string {
+  const summary = `${serviceName} API request failed with HTTP ${status}.`;
+  const explanation = compactErrorBody(responseBody);
+  if (!explanation) {
+    return summary;
+  }
+
+  return explanation.length > maxErrorExplanationLength
+    ? `${summary} Google's response: ${explanation.slice(0, maxErrorExplanationLength)}...`
+    : `${summary} Google's response: ${explanation}`;
+}
+
+function compactErrorBody(responseBody: string): string {
+  try {
+    return JSON.stringify(JSON.parse(responseBody));
+  } catch {
+    return responseBody
+      .replace(/<(style|script)\b[\s\S]*?<\/\1>/gi, " ")
+      .replace(/<[^>]*>/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
 }
 
 export function assertPathHasNoQuery(requestPath: string): void {

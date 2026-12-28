@@ -28,7 +28,13 @@ async function main(): Promise<void> {
   );
   const ga4DataClient = new GoogleApiClient("GA4 Data", config.ga4DataApiBaseUrl, config, authClient);
   const gtmClient = new GoogleApiClient("GTM", config.gtmApiBaseUrl, config, authClient);
-  const sa360Client = new GoogleApiClient("SA360 Reporting", config.sa360ApiBaseUrl, config, authClient);
+  const sa360Client = new GoogleApiClient(
+    "SA360 Reporting",
+    config.sa360ApiBaseUrl,
+    config,
+    authClient,
+    config.sa360LoginCustomerId ? { "login-customer-id": config.sa360LoginCustomerId } : {}
+  );
   const sa360LegacyClient = new GoogleApiClient(
     "SA360 Legacy Conversion",
     config.sa360LegacyApiBaseUrl,
