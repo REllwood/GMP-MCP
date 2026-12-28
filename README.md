@@ -449,7 +449,7 @@ GMP_OAUTH_REFRESH_TOKEN=
 
 `GMP_AUTH_MODE` values:
 
-- `auto`: choose OAuth if OAuth vars are present, otherwise the credentials file in `GMP_SERVICE_ACCOUNT_KEY_FILE` or `GOOGLE_APPLICATION_CREDENTIALS`, otherwise Application Default Credentials. The file can be a service account key or another Google credential type, such as the user credentials that gcloud writes. `GMP_DELEGATED_SUBJECT` works only with a service account key.
+- `auto`: choose OAuth if OAuth vars are present, otherwise the credentials file in `GMP_SERVICE_ACCOUNT_KEY_FILE` or `GOOGLE_APPLICATION_CREDENTIALS`, otherwise Application Default Credentials. The file can be a service account key or another Google credential type, such as the user credentials that gcloud writes. `GMP_DELEGATED_SUBJECT` works only with a service account key. gcloud user credentials carry the scopes they were created with, and `GMP_SCOPES` does not change them. Create them with your own OAuth client and the scopes you need, using the `--client-id-file` and `--scopes` flags of `gcloud auth application-default login`.
 - `oauth`: require OAuth client ID, client secret and refresh token.
 - `service_account`: require a service account key file.
 - `application_default`: use Google Application Default Credentials.
