@@ -231,6 +231,7 @@ How targets are checked:
 
 A tool never accepts an ID supplied by the caller as proof of scope when Google can say who owns the target. Where the target's parent is not in the request path, the server looks it up first:
 
+- `CM360_ALLOWED_CAMPAIGN_IDS`: placement and ad tools check the campaign Google reports for the object. `cm360_list_placements` and `cm360_list_ads` require `query.campaignIds`, and every ID in it must be in the allowlist. Both lists stay blocked while `CM360_ALLOWED_ADVERTISER_IDS` is set.
 - `GA4_ALLOWED_ACCOUNT_IDS`: property-scoped tools read the property's account from the Admin API.
 - `DV360_ALLOWED_PARTNER_IDS`: advertiser-scoped tools read the advertiser's partner. `dv360_list_advertisers` requires a `query.partnerId` from the allowlist.
 - `DV360_ALLOWED_CAMPAIGN_IDS` and `DV360_ALLOWED_INSERTION_ORDER_IDS`: insertion order and line item tools read the owning campaign and insertion order. Bulk line item tools check every line item, up to 20 per request, so split larger changes into batches.
@@ -243,6 +244,7 @@ Declared IDs must match the real target even without an allowlist. In particular
 What allowlists do not cover:
 
 - An allowlist restricts its own level and everything beneath it, not the levels above. With only `DV360_ALLOWED_INSERTION_ORDER_IDS` set, campaigns and advertiser-level targeting (which line items inherit) can still be changed. Pair child allowlists with a parent allowlist such as `DV360_ALLOWED_ADVERTISER_IDS`.
+- `CM360_ALLOWED_CAMPAIGN_IDS` does not limit CM360 creatives and Floodlight activities, which belong to an advertiser, or reports and offline conversion uploads, which can cover any campaign the credential can see. Set `CM360_ALLOWED_ADVERTISER_IDS` as well to limit the first group and block the second.
 - Bid Manager queries are not limited by DV360 partner or advertiser allowlists, because a query can report on any advertiser the credential can see. Use `BID_MANAGER_ALLOWED_QUERY_IDS` to limit them.
 - Duplicating a line item creates a new one, so, like creating one, it is blocked while `DV360_ALLOWED_LINE_ITEM_IDS` is set.
 
@@ -447,12 +449,20 @@ GMP_OAUTH_REFRESH_TOKEN=
 
 `GMP_AUTH_MODE` values:
 
-- `auto`: choose OAuth if OAuth vars are present, otherwise service account if a key file is present, otherwise Application Default Credentials.
+- `auto`: choose OAuth if OAuth vars are present, otherwise the credentials file in `GMP_SERVICE_ACCOUNT_KEY_FILE` or `GOOGLE_APPLICATION_CREDENTIALS`, otherwise Application Default Credentials. The file can be a service account key or another Google credential type, such as the user credentials that gcloud writes. `GMP_DELEGATED_SUBJECT` works only with a service account key.
 - `oauth`: require OAuth client ID, client secret and refresh token.
 - `service_account`: require a service account key file.
 - `application_default`: use Google Application Default Credentials.
 
 `GMP_SCOPES` is optional. Leave it unset to use the default scope set for all supported products, or set a space- or comma-separated list to run a narrower product deployment.
+
+### Search Ads 360 Manager Accounts
+
+```bash
+SA360_LOGIN_CUSTOMER_ID=
+```
+
+Set this when your Google identity reaches SA360 client accounts through a manager account. Use the manager's 10-digit customer ID, with or without hyphens. The server sends it as the `login-customer-id` header on every SA360 Reporting API request. Leave it unset if the identity has direct access to the client account. `SA360_ALLOWED_CUSTOMER_IDS` still limits which client accounts can be queried.
 
 ### Products
 
@@ -605,7 +615,7 @@ Recommended campaign setup flow:
 
 Recommended targeting flow:
 
-1. Use `dv360_list_targeting_options` to inspect allowed targeting values.
+1. Use `dv360_list_targeting_options` with an `advertiserId` to inspect allowed targeting values.
 2. Use `dv360_list_assigned_targeting_options` to inspect current targeting.
 3. Use `dv360_assign_targeting_option` for line item targeting. Google has sunset campaign and insertion-order assigned-targeting resources.
 4. Use `dv360_bulk_edit_line_item_targeting` for broader line item targeting changes.
@@ -732,7 +742,7 @@ Recommended reporting flow:
 
 Recommended conversion flow:
 
-1. Use `sa360_get_conversions_by_customer` to inspect existing conversion records where appropriate.
+1. Use `sa360_get_conversions_by_customer` to inspect existing conversion records where appropriate. It needs a start date, an end date, a row count of up to 1000 and a start row.
 2. Prepare the conversion insert or update payload.
 3. Run `sa360_insert_conversions` or `sa360_update_conversions` with `dryRun=true`.
 4. Review the payload against the legacy Search Ads 360 conversion docs.
@@ -793,6 +803,8 @@ Instead, specify:
 
 ### The server starts but tools fail with 401 or 403
 
+Failed Google requests return the HTTP status followed by Google's own response, which usually names the cause.
+
 Check:
 
 - The credential file path is correct.
@@ -848,6 +860,7 @@ Check:
 - The query uses valid Search Ads 360 fields.
 - `sa360_search_fields` confirms the field names.
 - The authenticated identity has access to the customer.
+- `SA360_LOGIN_CUSTOMER_ID` is set if that access comes through a manager account.
 
 ## Production Hardening Checklist
 
@@ -890,7 +903,7 @@ Important files:
 - `src/config.ts`: environment config, scopes, base URLs and allowlists.
 - `src/safety.ts`: dry-run, confirmation, write flags, allowlists and audit logging.
 - `src/googleApiClient.ts`: shared Google REST client.
-- `src/http.ts`: bounded response streaming for report downloads.
+- `src/http.ts`: API error messages, retry delays and bounded response streaming for report downloads.
 - `src/tools.ts`: CM360 tools.
 - `src/dv360Tools.ts`: DV360 and Bid Manager tools.
 - `src/ga4Tools.ts`: GA4 Admin and Data API tools.

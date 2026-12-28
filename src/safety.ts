@@ -218,6 +218,9 @@ export function assertEntityIdsAllowed(
   }
 
   for (const id of ids) {
+    if (!id) {
+      throw new SafetyError(`${entityName} IDs must not be empty.`);
+    }
     assertEntityAllowed(entityName, id, allowlist);
   }
 }
@@ -230,6 +233,25 @@ export function assertBroadListAllowed(entityName: string, allowlist: Set<string
   throw new SafetyError(
     `Broad ${entityName} listing is blocked because an allowlist is configured. Use a get tool for a known allowed ID, or temporarily remove the allowlist for discovery.`
   );
+}
+
+// Google REST APIs also accept snake_case query names (partner_id for partnerId). A checked field
+// must arrive under its exact name, or an alias could carry an ID past the check.
+export function assertNoQueryAliases(query: Record<string, unknown> | undefined, checkedFields: readonly string[]): void {
+  const normalise = (name: string) => name.replace(/_/g, "").toLowerCase();
+  for (const key of Object.keys(query ?? {})) {
+    const field = checkedFields.find((checked) => key !== checked && normalise(key) === normalise(checked));
+    if (field) {
+      throw new SafetyError(`Pass ${field} under its exact name, not as query.${key}, so it can be checked.`);
+    }
+  }
+}
+
+export function queryValues(value: unknown): string[] | undefined {
+  const values = (Array.isArray(value) ? value : [value])
+    .filter((item) => typeof item === "string" || typeof item === "number" || typeof item === "boolean")
+    .map(String);
+  return values.length > 0 ? values : undefined;
 }
 
 export function assertAllowedEntities(config: ServerConfig, input: MutationGuardInput): void {

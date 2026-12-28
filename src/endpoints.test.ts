@@ -206,7 +206,7 @@ describe("CM360 campaign allowlist on placement and ad reads", () => {
 
     const unknownOwner = await get("cm360_get_placement", "7");
     expect(unknownOwner.isError).toBe(true);
-    expect(firstText(unknownOwner)).toMatch(/did not return a campaignId/);
+    expect(firstText(unknownOwner)).toMatch(/did not return campaignId/);
   });
 
   it("lists placements and ads only for allowed campaigns", async () => {
@@ -217,6 +217,8 @@ describe("CM360 campaign allowlist on placement and ad reads", () => {
         client.callTool({ name, arguments: { profileId: "1", ...(query ? { query } : {}) } });
 
       expect((await list()).isError, name).toBe(true);
+      expect((await list({ campaignIds: [""] })).isError, name).toBe(true);
+      expect((await list({ campaignIds: ["10", ""] })).isError, name).toBe(true);
       expect(firstText(await list({ campaignIds: ["10", "99"] })), name).toMatch(/campaign 99 is not in/);
       expect(firstText(await list({ campaignIds: ["10"], campaign_ids: ["99"] })), name).toMatch(
         /Pass campaignIds under its exact name/
@@ -602,6 +604,7 @@ describe("DV360 partner allowlist", () => {
 
     expect((await listAdvertisers()).isError).toBe(true);
     expect((await listAdvertisers({ partnerId: "2" })).isError).toBe(true);
+    expect((await listAdvertisers({ partnerId: "" })).isError).toBe(true);
     expect((await listAdvertisers({ partnerId: "1" })).isError).not.toBe(true);
     expect(firstText(await listAdvertisers({ partnerId: "1", partner_id: "2" }))).toMatch(
       /Pass partnerId under its exact name, not as query.partner_id/

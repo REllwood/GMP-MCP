@@ -14,6 +14,9 @@ interface Sa360ToolContext {
   config: ServerConfig;
 }
 
+// The range Google accepts for conversion dates.
+const conversionDate = z.number().int().min(20091101).max(99991231);
+
 export function registerSa360Tools(server: McpServer, context: Sa360ToolContext): void {
   registerSa360ReportingTools(server, context);
   registerSa360ConversionTools(server, context);
@@ -160,13 +163,23 @@ function registerSa360ConversionTools(server: McpServer, { legacyClient, config 
       description: "DEPRECATED (Q3 2025): Google is deprecating the legacy Search Ads 360 Conversion API getByCustomerId read. Prefer reading conversions via sa360_search on the new Reporting API. This still retrieves conversions from the legacy Conversion API by SA360 customer ID, but should not be relied on long term.",
       inputSchema: z.object({
         customerId: idString,
+        startDate: conversionDate.describe("First date to read, inclusive, as YYYYMMDD."),
+        endDate: conversionDate.describe("Last date to read, inclusive, as YYYYMMDD."),
+        rowCount: z.number().int().min(1).max(1000).describe("Number of conversions to return, from 1 to 1000."),
+        startRow: z.number().int().min(0).describe("Index of the first conversion to return, starting at 0."),
         query: querySchema
       })
     },
-    async ({ customerId, query }) =>
+    async ({ customerId, startDate, endDate, rowCount, startRow, query }) =>
       safeRun(async () => {
         assertAllowedEntities(config, { product: "sa360", toolName: "sa360_get_conversions_by_customer", sa360CustomerId: customerId, request: { method: "GET", path: `/customer/${customerId}/conversion` } });
-        return jsonResult(await legacyClient.request({ method: "GET", path: `/customer/${customerId}/conversion`, query }));
+        return jsonResult(
+          await legacyClient.request({
+            method: "GET",
+            path: `/customer/${customerId}/conversion`,
+            query: { ...query, startDate, endDate, rowCount, startRow }
+          })
+        );
       })
   );
 

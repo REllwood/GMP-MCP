@@ -21,7 +21,9 @@ import {
   assertBroadListAllowed,
   assertEntityAllowed,
   assertEntityIdsAllowed,
+  assertNoQueryAliases,
   guardMutation,
+  queryValues,
   SafetyError
 } from "./safety.js";
 
@@ -88,7 +90,8 @@ function registerReadTools(server: McpServer, { client, config }: ToolContext): 
     resource: "placements",
     descriptionName: "placements",
     singularDescriptionName: "placement",
-    advertiserScoped: true
+    advertiserScoped: true,
+    campaignScoped: true
   });
 
   registerListAndGet(server, { client, config }, {
@@ -97,7 +100,8 @@ function registerReadTools(server: McpServer, { client, config }: ToolContext): 
     resource: "ads",
     descriptionName: "ads",
     singularDescriptionName: "ad",
-    advertiserScoped: true
+    advertiserScoped: true,
+    campaignScoped: true
   });
 
   registerListAndGet(server, { client, config }, {
@@ -583,12 +587,15 @@ function registerListAndGet(
     singularDescriptionName: string;
     idAllowlist?: Set<string>;
     advertiserScoped?: boolean;
+    campaignScoped?: boolean;
   }
 ): void {
   server.registerTool(
     options.listTool,
     {
-      description: `List CM360 ${options.descriptionName}.`,
+      description: options.campaignScoped
+        ? `List CM360 ${options.descriptionName}. When CM360_ALLOWED_CAMPAIGN_IDS is configured, query.campaignIds is required and may name only allowed campaigns.`
+        : `List CM360 ${options.descriptionName}.`,
       inputSchema: listInput
     },
     async ({ profileId, query }) =>
@@ -598,6 +605,12 @@ function registerListAndGet(
           assertBroadListAllowed(options.singularDescriptionName, config.allowedAdvertiserIds);
         }
         assertBroadListAllowed(options.singularDescriptionName, options.idAllowlist ?? new Set());
+        if (options.campaignScoped && config.allowedCampaignIds.size > 0) {
+          assertNoQueryAliases(query, ["campaignIds"]);
+          assertEntityIdsAllowed("campaign", queryValues(query?.campaignIds), config.allowedCampaignIds, {
+            requireWhenAllowlisted: true
+          });
+        }
         return jsonResult(
           await client.request({
             method: "GET",
@@ -629,7 +642,10 @@ function registerListAndGet(
           path: `/userprofiles/${profileId}/${options.resource}/${id}`
         });
         if (options.advertiserScoped) {
-          verifyCm360ResourceAdvertiser(config, result, advertiserId);
+          verifyCm360ResourceOwner("advertiser", config.allowedAdvertiserIds, result, advertiserId);
+        }
+        if (options.campaignScoped) {
+          verifyCm360ResourceOwner("campaign", config.allowedCampaignIds, result);
         }
         return jsonResult(result);
       })
@@ -890,25 +906,25 @@ async function resolveCm360ResourceScope(args: {
   return { advertiserId, campaignId };
 }
 
-function verifyCm360ResourceAdvertiser(
-  config: ServerConfig,
+function verifyCm360ResourceOwner(
+  owner: "advertiser" | "campaign",
+  allowlist: Set<string>,
   value: unknown,
-  declaredAdvertiserId: string | undefined
+  declaredId?: string
 ): void {
-  if (config.allowedAdvertiserIds.size === 0) {
+  if (allowlist.size === 0) {
     return;
   }
 
-  const resource = asJsonObject(value, "resource");
-  const actualAdvertiserId = stringField(resource, "advertiserId");
-  if (!actualAdvertiserId) {
+  const actualId = stringField(asJsonObject(value, "resource"), `${owner}Id`);
+  if (!actualId) {
     throw new SafetyError(
-      "CM360 did not return an advertiserId, so the advertiser allowlist could not be verified."
+      `CM360 did not return ${owner}Id, so the ${owner} allowlist could not be verified.`
     );
   }
 
-  assertEntityAllowed("advertiser", actualAdvertiserId, config.allowedAdvertiserIds);
-  assertDeclaredIdMatches("advertiser", declaredAdvertiserId, actualAdvertiserId);
+  assertEntityAllowed(owner, actualId, allowlist);
+  assertDeclaredIdMatches(owner, declaredId, actualId);
 }
 
 function asJsonObject(value: unknown, resourceName: string): Record<string, unknown> {

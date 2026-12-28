@@ -58,6 +58,7 @@ export interface ServerConfig {
   authMode: AuthMode;
   serviceAccountKeyFile?: string;
   delegatedSubject?: string;
+  sa360LoginCustomerId?: string;
   oauthClientId?: string;
   oauthClientSecret?: string;
   oauthRefreshToken?: string;
@@ -198,6 +199,19 @@ export function parseEnabledProducts(value: string | undefined): Set<GmpProduct>
   );
 }
 
+// The SA360 interface shows customer IDs with hyphens, and the API accepts them only without.
+export function parseCustomerId(envName: string, value: string | undefined): string | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+
+  const customerId = value.replace(/-/g, "");
+  if (!/^\d{10}$/.test(customerId)) {
+    throw new Error(`${envName} must be a 10-digit Search Ads 360 customer ID, such as 1234567890.`);
+  }
+  return customerId;
+}
+
 function productFlag(productName: string, suffix: "ENABLE_WRITES" | "ENABLE_RAW_REQUEST", fallback: boolean): boolean {
   return parseBoolean(envValue(`${productName}_${suffix}`), fallback);
 }
@@ -309,6 +323,7 @@ export function loadConfig(): ServerConfig {
       envValue("CM360_SERVICE_ACCOUNT_KEY_FILE") ??
       envValue("GOOGLE_APPLICATION_CREDENTIALS"),
     delegatedSubject: envValue("GMP_DELEGATED_SUBJECT") ?? envValue("CM360_DELEGATED_SUBJECT"),
+    sa360LoginCustomerId: parseCustomerId("SA360_LOGIN_CUSTOMER_ID", envValue("SA360_LOGIN_CUSTOMER_ID")),
     oauthClientId: envValue("GMP_OAUTH_CLIENT_ID") ?? envValue("CM360_OAUTH_CLIENT_ID"),
     oauthClientSecret: envValue("GMP_OAUTH_CLIENT_SECRET") ?? envValue("CM360_OAUTH_CLIENT_SECRET"),
     oauthRefreshToken: envValue("GMP_OAUTH_REFRESH_TOKEN") ?? envValue("CM360_OAUTH_REFRESH_TOKEN"),

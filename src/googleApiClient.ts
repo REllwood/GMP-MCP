@@ -4,7 +4,7 @@ import path from "node:path";
 import { getAccessToken, type AccessTokenProvider } from "./auth.js";
 import type { HttpMethod, QueryParams } from "./cm360Client.js";
 import type { ServerConfig } from "./config.js";
-import { assertPathHasNoQuery, readResponseBytes, retryDelayMs } from "./http.js";
+import { apiErrorMessage, assertPathHasNoQuery, readResponseBytes, retryDelayMs } from "./http.js";
 
 export interface GoogleApiRequestOptions {
   method: HttpMethod;
@@ -25,7 +25,7 @@ export class GoogleApiError extends Error {
   public readonly details: GoogleApiErrorDetails;
 
   public constructor(serviceName: string, details: GoogleApiErrorDetails) {
-    super(`${serviceName} API request failed with HTTP ${details.status}.`);
+    super(apiErrorMessage(serviceName, details.status, details.responseBody));
     this.name = "GoogleApiError";
     this.details = details;
   }
@@ -52,7 +52,8 @@ export class GoogleApiClient {
     private readonly serviceName: string,
     private readonly baseUrl: string,
     private readonly config: ServerConfig,
-    private readonly authClient: AccessTokenProvider
+    private readonly authClient: AccessTokenProvider,
+    private readonly apiHeaders: Record<string, string> = {}
   ) {}
 
   public async request<T = unknown>(options: GoogleApiRequestOptions): Promise<T> {
@@ -123,7 +124,7 @@ export class GoogleApiClient {
     options: GoogleApiRequestOptions,
     { authenticate = true }: { authenticate?: boolean } = {}
   ): Promise<T> {
-    const headers = new Headers();
+    const headers = new Headers(authenticate ? this.apiHeaders : undefined);
     if (authenticate) {
       headers.set("Authorization", `Bearer ${await getAccessToken(this.authClient)}`);
     }

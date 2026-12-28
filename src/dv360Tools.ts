@@ -18,6 +18,8 @@ import {
   assertBroadListAllowed,
   assertEntityAllowed,
   assertEntityIdsAllowed,
+  assertNoQueryAliases,
+  queryValues,
   SafetyError
 } from "./safety.js";
 import { runGuardedGoogleRequest, runRawGoogleRequest, safeRun, stringField } from "./toolHelpers.js";
@@ -170,22 +172,21 @@ function registerDv360ReadTools(server: McpServer, { dv360Client, config }: Dv36
   server.registerTool(
     "dv360_list_targeting_options",
     {
-      description: "List targetable DV360 options for a targeting type.",
+      description: "List targetable DV360 options for a targeting type, in the context of one advertiser.",
       inputSchema: z.object({
+        advertiserId: idString,
         targetingType: apiPathSegment,
         query: querySchema
       })
     },
-    async ({ targetingType, query }) =>
-      safeRun(async () =>
-        jsonResult(
-          await dv360Client.request({
-            method: "GET",
-            path: `/targetingTypes/${targetingType}/targetingOptions`,
-            query
-          })
-        )
-      )
+    async ({ advertiserId, targetingType, query }) =>
+      safeRun(async () => {
+        const path = `/targetingTypes/${targetingType}/targetingOptions`;
+        assertNoQueryAliases(query, ["advertiserId"]);
+        assertAllowedEntities(config, { product: "dv360", toolName: "dv360_list_targeting_options", advertiserId, request: { method: "GET", path } });
+        await resolveDv360AdvertiserScope(dv360Client, config, advertiserId);
+        return jsonResult(await dv360Client.request({ method: "GET", path, query: { ...query, advertiserId } }));
+      })
   );
 
   server.registerTool(
@@ -788,7 +789,7 @@ function registerCreateAndPatch(
         advertiserId: idString,
         [options.idName]: idString,
         patch: jsonObject,
-        updateMask: z.string().min(1).optional(),
+        updateMask: z.string().min(1).describe("Comma-separated names of the fields to update, such as displayName,entityStatus."),
         ...mutationControls
       })
     },
@@ -1050,25 +1051,6 @@ function objectField(value: unknown, key: string): Record<string, unknown> | und
   return field && typeof field === "object" && !Array.isArray(field)
     ? (field as Record<string, unknown>)
     : undefined;
-}
-
-// Google REST APIs also accept snake_case query names (partner_id for partnerId). A checked field
-// must arrive under its exact name, or an alias could carry an ID past the check.
-function assertNoQueryAliases(query: Record<string, unknown> | undefined, checkedFields: readonly string[]): void {
-  const normalise = (name: string) => name.replace(/_/g, "").toLowerCase();
-  for (const key of Object.keys(query ?? {})) {
-    const field = checkedFields.find((checked) => key !== checked && normalise(key) === normalise(checked));
-    if (field) {
-      throw new SafetyError(`Pass ${field} under its exact name, not as query.${key}, so it can be checked.`);
-    }
-  }
-}
-
-function queryValues(value: unknown): string[] | undefined {
-  const values = (Array.isArray(value) ? value : [value])
-    .filter((item) => typeof item === "string" || typeof item === "number" || typeof item === "boolean")
-    .map(String);
-  return values.length > 0 ? values : undefined;
 }
 
 function allowlistEntity(

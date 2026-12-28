@@ -11,7 +11,8 @@ export interface AccessTokenProvider {
   getAccessToken(): Promise<string | AccessTokenResponse | null | undefined>;
 }
 
-interface ServiceAccountKey {
+interface CredentialsFile {
+  type?: string;
   client_email?: string;
   private_key?: string;
 }
@@ -22,7 +23,7 @@ export async function createAuthClient(config: ServerConfig): Promise<AccessToke
   }
 
   if (shouldUseServiceAccount(config)) {
-    return createServiceAccountClient(config);
+    return createKeyFileClient(config);
   }
 
   const auth = new GoogleAuth({
@@ -70,13 +71,26 @@ function createOAuthClient(config: ServerConfig): OAuth2Client {
   return client;
 }
 
-async function createServiceAccountClient(config: ServerConfig): Promise<JWT> {
+async function createKeyFileClient(config: ServerConfig): Promise<AccessTokenProvider> {
   if (!config.serviceAccountKeyFile) {
     throw new Error("Service account auth mode requires GMP_SERVICE_ACCOUNT_KEY_FILE.");
   }
 
   const rawKey = await readFile(config.serviceAccountKeyFile, "utf8");
-  const key = JSON.parse(rawKey) as ServiceAccountKey;
+  const key = JSON.parse(rawKey) as CredentialsFile;
+
+  // In auto mode the file usually comes from GOOGLE_APPLICATION_CREDENTIALS, which may hold any type of
+  // Google credential, such as the user credentials that gcloud writes.
+  if (config.authMode === "auto" && key.type && key.type !== "service_account") {
+    if (config.delegatedSubject) {
+      throw new Error(
+        `GMP_DELEGATED_SUBJECT needs a service account key, but the configured credentials file holds ${key.type} credentials.`
+      );
+    }
+
+    const auth = new GoogleAuth({ keyFilename: config.serviceAccountKeyFile, scopes: config.scopes });
+    return auth.getClient() as Promise<AccessTokenProvider>;
+  }
 
   if (!key.client_email || !key.private_key) {
     throw new Error("Service account key file is missing client_email or private_key.");
